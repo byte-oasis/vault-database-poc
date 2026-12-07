@@ -1,0 +1,23 @@
+# The app talks to the local Vault Proxy. It holds no secret ID and no real token.
+spring:
+  config:
+    import: vault://
+  cloud:
+    vault:
+      uri: http://127.0.0.1:8100           # local Vault Proxy, not Vault directly
+      namespace: <project-namespace>       # still sent as X-Vault-Namespace
+      authentication: TOKEN
+      token: proxy-managed                 # placeholder; the Proxy replaces it (use_auto_auth_token = "force")
+      session:
+        lifecycle:
+          enabled: false                   # the Proxy renews its own token
+      kv:
+        enabled: false
+      database:
+        enabled: true
+        backend: database
+        role: <static-role-name>
+        static-role: true
+      config:
+        lifecycle:
+          enabled: true                    # still re-reads static creds; VaultCredentialRefresher updates Hikari

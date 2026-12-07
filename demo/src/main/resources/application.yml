@@ -1,0 +1,13 @@
+# Non-secret config stays in YAML. Username/password are NOT here.
+spring:
+  application:
+    name: vault-demo
+  datasource:
+    url: jdbc:postgresql://localhost:5432/demo   # prod: add ?sslmode=verify-full&sslrootcert=...
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      max-lifetime: 60s        # must be shorter than rotation period / lease TTL
+      connection-timeout: 5s
+  profiles:
+    default: vault

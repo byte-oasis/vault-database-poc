@@ -1,0 +1,27 @@
+spring:
+  config:
+    import: vault://
+  cloud:
+    vault:
+      uri: ${VAULT_ADDR:http://localhost:8200}   # prod: https
+      namespace: ${VAULT_NAMESPACE:}             # sent as X-Vault-Namespace; empty for the local dev server
+      authentication: APPROLE
+      app-role:
+        role-id: ${VAULT_ROLE_ID}                # injected by the platform, never committed
+        secret-id: ${VAULT_SECRET_ID}
+      kv:
+        enabled: false                           # only DB creds are used here
+      database:
+        enabled: true
+        backend: database
+        role: ${VAULT_DB_ROLE:demo-static}
+        static-role: ${VAULT_DB_STATIC:true}     # false -> dynamic creds (database/creds/<role>)
+      config:
+        lifecycle:
+          enabled: true                          # lease renewal / rotation handling
+          min-renewal: 10s
+          expiry-threshold: 20s
+logging:
+  level:
+    org.springframework.vault: INFO
+    com.example.demo: INFO

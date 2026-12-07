@@ -1,0 +1,37 @@
+// Nightly job: keep the bootstrap (orphan) tokens alive, and fail loudly if one is invalid.
+// Only needed if the bootstrap tokens are periodic or have a renewable TTL. Without this, a token
+// can expire silently and the next release or re-init fails.
+
+pipeline {
+  agent { label 'ansible' }
+  triggers { cron('H 2 * * *') }
+  options { disableConcurrentBuilds(); timestamps() }
+
+  environment {
+    VAULT_ADDR      = 'https://<vault-host>:8200'
+    VAULT_NAMESPACE = '<project-namespace>'
+  }
+
+  stages {
+    stage('Renew bootstrap tokens') {
+      steps {
+        script {
+          for (e in ['dev', 'uat', 'prod']) {
+            withCredentials([string(credentialsId: "vault-bootstrap-${e}", variable: 'T')]) {
+              sh '''
+                set +x
+                curl -sf -o /dev/null -X POST \
+                  -H "X-Vault-Token: $T" -H "X-Vault-Namespace: $VAULT_NAMESPACE" \
+                  "$VAULT_ADDR/v1/auth/token/renew-self"
+              '''
+            }
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    failure { echo 'A bootstrap token could not be renewed. Ask the Vault team for a new one before the next release.' }
+  }
+}

@@ -1,0 +1,12 @@
+target/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+*.log
+# Never commit Vault material
+role_id
+wrapped_secret_id
+vault-token
+*.token
+.env
