@@ -285,7 +285,9 @@ class VaultCredentialRefresher {
 }
 ```
 
-The complete runnable version is in the `vault-demo` project (Docker Compose for Vault and Postgres, setup script, controller, listener).
+The complete runnable version is in [`demo/`](../demo) (Docker Compose for Vault and Postgres, setup script, controller, listener).
+The deployed version of these properties, with the Secret ID supplied by systemd, is
+[`aap/roles/app-vault/templates/application-vault.properties.j2`](../aap/roles/app-vault/templates/application-vault.properties.j2).
 
 ---
 

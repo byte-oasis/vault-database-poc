@@ -1,0 +1,40 @@
+---
+# Scheduled AAP job (e.g. daily), using the same "Vault Secret ID issuer" credential.
+# Renews the issuer token and fails (so AAP notifications fire) if it is close to expiring.
+- name: Keep the Secret ID issuer token alive
+  hosts: localhost
+  gather_facts: false
+  vars:
+    issuer_token: "{{ lookup('ansible.builtin.env', 'APP_SECRET_ID_ISSUER_TOKEN') }}"
+    min_ttl_seconds: "{{ 7 * 24 * 3600 }}"
+    headers:
+      X-Vault-Token: "{{ issuer_token }}"
+      X-Vault-Namespace: "{{ app_vault.namespace }}"
+  tasks:
+    - name: Renew the issuer token
+      ansible.builtin.uri:
+        url: "{{ app_vault.url }}/v1/auth/token/renew-self"
+        method: POST
+        headers: "{{ headers }}"
+        body_format: json
+        body: {}
+        validate_certs: true
+        status_code: 200
+      no_log: true
+
+    - name: Read its remaining lifetime
+      ansible.builtin.uri:
+        url: "{{ app_vault.url }}/v1/auth/token/lookup-self"
+        headers: "{{ headers }}"
+        validate_certs: true
+        return_content: true
+      register: lookup
+      no_log: true
+
+    - name: Fail early if the token will expire soon
+      ansible.builtin.assert:
+        that: (lookup.json.data.ttl | int) >= (min_ttl_seconds | int)
+        fail_msg: >-
+          Issuer token expires in {{ (lookup.json.data.ttl | int / 3600) | round(1) }} h.
+          Request a new one through the approved process and update the AAP credential.
+        success_msg: "Issuer token TTL {{ (lookup.json.data.ttl | int / 86400) | round(1) }} days."
