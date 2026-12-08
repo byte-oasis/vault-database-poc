@@ -1,35 +1,42 @@
 # Vault database credentials for Spring Boot 4: proof of concept
 
 Moving PostgreSQL credentials out of `application.yml` and into HashiCorp Vault, using the database secrets engine
-(static roles), Spring Cloud Vault, Jenkins, and Vault Proxy on VMs.
+(static roles), Spring Cloud Vault, and an AAP (Ansible Automation Platform) deployment on VMs with systemd.
 
-> **Status:** design draft and proof of concept. Nothing here has been compiled, run, or reviewed against a real
-> environment. Values in `<angle brackets>` are placeholders. Versions, Terraform variable names, and Vault option
-> names must be checked against your own setup.
+> **Status:** design draft and proof of concept. Nothing here has run against a real AAP, Vault or host. Values in
+> `<angle brackets>` and names such as `app_vault` are placeholders. Versions, Vault option names and the Secret ID
+> lifetime must be confirmed for your environment.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| [`docs/spring-vault-db-migration.md`](docs/spring-vault-db-migration.md) | Migration guide: credential model, concepts, GitHub/Terraform config flow, runtime flow, rotation period, steps, checklist |
+| [`aap/`](aap) | **Deployment design**: AAP credential type, per-host Secret ID tasks, `start.sh`, systemd unit, Spring properties, issuer-token renewal, DEV test checklist ([`aap/README.md`](aap/README.md)) |
+| [`docs/spring-vault-db-migration.md`](docs/spring-vault-db-migration.md) | Migration guide: credential model, concepts, Vault config through GitHub/Terraform, runtime flow, rotation period, steps, checklist |
 | [`docs/postgres-static-role-diagnosis.md`](docs/postgres-static-role-diagnosis.md) | Diagnosing `ALTER ROLE ... PASSWORD` failures for a static role |
-| [`docs/check-service-manager.md`](docs/check-service-manager.md) | How to tell whether the app runs under systemd, and what changes if it doesn't |
+| [`docs/check-service-manager.md`](docs/check-service-manager.md) | Whether the app runs under systemd, and moving it off `nohup` |
 | [`scripts/check-service-manager.sh`](scripts/check-service-manager.sh) | Read-only check script for the above |
-| [`deploy/`](deploy) | Jenkins + Ansible + Vault Proxy + systemd setup, with its runbook in [`deploy/README.md`](deploy/README.md) |
 | [`demo/`](demo) | Local demo: Spring Boot app, Vault and PostgreSQL in Docker, credential refresh listener, auth-failure retry |
 
 ## Design in brief
 
-1. Vault's database secrets engine owns the application account's password and rotates it (static role).
-2. Jenkins mints a wrapped, single-use AppRole secret ID per VM at release time; Ansible places it on the VM.
-3. Vault Proxy unwraps it, logs in, and keeps a periodic token renewed.
-4. The Spring app reads credentials through the Proxy on `127.0.0.1:8100` and holds no secret ID and no Vault token.
-5. After each rotation the app re-reads the password, updates the Hikari pool, and retries once on an
-   authentication failure.
-6. App restarts and rotations need no new secret ID; a VM reboot does (`REINIT_ONLY` Jenkins run).
+1. Jenkins/DevX builds the JAR with no secrets and starts the AAP job with non-secret Vault settings.
+2. AAP injects an **issuer token** (custom credential type) on the deployment gateway. It can only create and revoke
+   Secret IDs for one AppRole.
+3. For each host, the gateway mints a **Secret ID** bound to that host's IP and writes it to
+   `/etc/<app>/vault.env` (root only).
+4. systemd reads that file as root and starts `start.sh`, which checks its inputs and `exec`s Java.
+5. Spring Cloud Vault logs in with the Role ID and Secret ID, gets a periodic token, and reads the static role's
+   database credentials.
+6. After the health check passes, the gateway revokes the host's previous Secret ID.
+7. Vault rotates the database password on its own; the app re-reads it and refreshes the Hikari pool
+   (see [`demo/`](demo)).
+
+**Decide first:** how long a Secret ID lives. A long-lived, host-bound Secret ID lets restarts and reboots work by
+themselves; a 5-minute single-use one means every restart goes through AAP. See [`aap/README.md`](aap/README.md#0-decide-first-secret-id-lifetime).
 
 ## Never commit
 
-- AppRole secret IDs, Vault tokens, or bootstrap (orphan) tokens
-- The Vault connection user's (DB admin) credentials
+- Secret IDs, Vault tokens, or the issuer token
+- Vault's database connection (admin) credentials
 - Any database password

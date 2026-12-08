@@ -1,9 +1,9 @@
 # Does my service use systemd?
 
-The deployment design in [`deploy/`](../deploy) relies on systemd to start Vault Proxy before the app, wait for
-the Proxy to log in, restart the app on crashes, and start everything on boot. Check two things first: whether
-the VM runs systemd at all, and whether **your app** is actually started by it. Many VMs run systemd while the app
-is still started by a `nohup` script.
+The deployment design in [`aap/`](../aap) runs the app as a systemd unit. systemd reads the Secret ID file as root
+and passes it to the JVM (`EnvironmentFile=`), restarts the app after a crash, and starts it on boot. Check two
+things first: whether the VM runs systemd at all, and whether **your app** is actually started by it. Many VMs run
+systemd while the app is still started by a `nohup` script.
 
 ## 1. Run the check
 
@@ -28,36 +28,41 @@ ps -o comm= -p "$(ps -o ppid= -p "$PID" | tr -d ' ')"   # the parent process
 
 | Parent / cgroup shows | Your app is run by |
 |---|---|
-| `systemd` and a `*.service` cgroup | systemd: the `deploy/` design applies as is |
+| `systemd` and a `*.service` cgroup | systemd: the `aap/` design applies as is |
+| `systemd` but no `*.service` cgroup (often `session-N.scope`) | A `nohup` script whose shell exited: **not supervised** |
 | `supervisord` | Supervisor |
 | `containerd-shim`, `conmon`, or a docker/podman cgroup | A container |
-| `bash`, `sh`, or PID 1 with no service cgroup | A start script (`nohup`, `start.sh`, cron `@reboot`) |
 | `init` with scripts in `/etc/init.d` | SysV init |
 
-Also look at how your current deployment starts the app: the Ansible `service`/`systemd` module means systemd,
-while `shell: nohup ...` means a script.
+## 2. Moving from `nohup` to the unit
 
-## 2. What changes without systemd
+When the host has systemd but the app runs under `nohup`, the `aap/` role does the move for you:
 
-The Vault flow stays the same: Jenkins mints the wrapped secret ID, Vault Proxy logs in, and the app reads through
-the Proxy. Only the part that starts and watches the processes changes. systemd did four jobs:
+1. It installs `start.sh` (checks, then `exec java`) and `/etc/systemd/system/<app>.service`.
+2. If `app_process_pattern` is set, it stops the running `nohup` copy once (graceful `SIGTERM`, up to 60 s).
+3. It enables and restarts the unit, then waits for `/actuator/health` to report `UP`.
 
-| Job | systemd | Supervisor | Container (Docker/Podman) | Plain start script |
-|---|---|---|---|---|
-| Start Proxy before the app | `Requires` + `After` | `priority` | Proxy as a sidecar, `depends_on` | Script starts Proxy first |
-| Wait until Proxy has logged in | `ExecStartPre` loop | Wait loop in the app's `command` wrapper | Healthcheck + `condition: service_healthy` | Same wait loop |
-| Restart the app on crash, not the Proxy | `Restart=on-failure` / `Restart=no` | `autorestart=true` / `false` | Restart policy per container | None (weak point) |
-| Start on boot | `systemctl enable` | Supervisor itself must start on boot | Restart policy or a generated systemd unit | cron `@reboot` or an init script |
+Remove any other way of starting the app (cron `@reboot`, `rc.local`, old deploy tasks), or two copies will
+compete for the port. The new `start.sh` refuses to run outside systemd, which catches most leftovers.
 
-Consequences:
+Check in DEV afterwards:
 
-- With a plain start script, nothing restarts the app after a crash. Add an alert for the Proxy not running, since
-  a reboot still needs the Jenkins `REINIT_ONLY` run.
-- The Ansible playbook uses the `systemd` module to stop and start services. For another supervisor those tasks
-  change (`supervisorctl`, `docker compose`, or your scripts); the minting and file placement stay identical.
+```bash
+./scripts/check-service-manager.sh 'my-spring-app.*\.jar'   # should say: Managed by systemd unit
+sudo systemctl kill -s KILL <app>                            # should come back after ~15 s (long-lived Secret ID only)
+journalctl -u <app> -n 50
+```
 
-## 3. Host has systemd, app doesn't use it
+Installing a system unit needs root. Without it, ask your Linux admins about a user service
+(`systemctl --user` with `loginctl enable-linger`).
 
-Moving the app to a systemd unit is usually the simplest fix. Without root, systemd user services
-(`systemctl --user`, with `loginctl enable-linger` so they start at boot) can do most of the same jobs; check with
-your Linux admins whether that is allowed.
+## 3. If the host has no systemd
+
+The Vault flow is unchanged; only the part that starts and watches the JVM changes. Replace each job the unit does:
+
+| Job | systemd unit | Without systemd |
+|---|---|---|
+| Keep the Secret ID file unreadable by the app account | `EnvironmentFile=` read by root | A root-owned wrapper that reads the file and drops privileges (for example `runuser`) before `exec java` |
+| Restart after a crash | `Restart=on-failure` | Supervisor `autorestart=true`, a container restart policy, or nothing (plain script) |
+| Stop retrying on an expired Secret ID | `StartLimitBurst=3` | Supervisor `startretries=3` |
+| Start on boot | `systemctl enable` | Supervisor started on boot, a container restart policy, or an init script |

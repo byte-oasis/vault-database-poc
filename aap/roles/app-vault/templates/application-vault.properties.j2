@@ -1,0 +1,32 @@
+# Managed by Ansible. Contains no secrets: the Secret ID arrives as an environment variable from systemd.
+spring.config.import=vault://
+spring.cloud.vault.enabled=true
+spring.cloud.vault.fail-fast=true
+spring.cloud.vault.uri={{ app_vault.url }}
+spring.cloud.vault.namespace={{ app_vault.namespace }}
+{% if app_vault.truststore is defined %}
+spring.cloud.vault.ssl.trust-store=file:{{ app_vault.truststore }}
+spring.cloud.vault.ssl.trust-store-type=PKCS12
+{% endif %}
+
+# Login
+spring.cloud.vault.authentication=APPROLE
+spring.cloud.vault.app-role.app-role-path=approle
+spring.cloud.vault.app-role.role-id={{ app_vault.role_id }}
+spring.cloud.vault.app-role.secret-id=${APP_VAULT_SECRET_ID}
+spring.cloud.vault.session.lifecycle.enabled=true
+spring.cloud.vault.session.lifecycle.refresh-before-expiry=30s
+spring.cloud.vault.session.lifecycle.expiry-threshold=1m
+
+# Database credentials (static role)
+spring.cloud.vault.kv.enabled=false
+spring.cloud.vault.database.enabled=true
+spring.cloud.vault.database.backend={{ app_vault.database_backend }}
+spring.cloud.vault.database.role={{ app_vault.database_role }}
+spring.cloud.vault.database.static-role=true
+spring.cloud.vault.config.lifecycle.enabled=true
+spring.cloud.vault.config.lifecycle.min-renewal=10s
+spring.cloud.vault.config.lifecycle.expiry-threshold=1m
+
+# Keep connections short-lived so new passwords are picked up soon after a rotation
+spring.datasource.hikari.max-lifetime={{ app_hikari_max_lifetime | default('20m') }}

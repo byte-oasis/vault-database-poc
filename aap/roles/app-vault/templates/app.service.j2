@@ -1,0 +1,29 @@
+# Managed by Ansible.
+[Unit]
+Description={{ app_name }} (Spring Boot)
+Wants=network-online.target
+After=network-online.target
+# Give up after 3 failed starts in 5 minutes (e.g. an expired Secret ID) instead of looping.
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User={{ app_user }}
+Group={{ app_group }}
+WorkingDirectory={{ app_home }}
+# Read by systemd as root before dropping to {{ app_user }}; the "-" tolerates a missing file
+# when Vault is disabled (start.sh then fails clearly if Vault is enabled).
+EnvironmentFile=-/etc/{{ app_name }}/vault.env
+ExecStart={{ app_home }}/start.sh
+SuccessExitStatus=143
+RestartPreventExitStatus=64 78
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=60
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

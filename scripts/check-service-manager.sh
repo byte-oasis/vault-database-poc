@@ -57,17 +57,17 @@ echo "== Verdict =="
 if [ -n "$UNIT" ] && [ "$UNIT" != "user@.service" ] && ! echo "$UNIT" | grep -q '^user@'; then
   echo "Managed by systemd unit: $UNIT"
   echo "  Details: systemctl status $UNIT ; systemctl cat $UNIT"
-  echo "  -> The deploy/systemd design applies as is."
+  echo "  -> The aap/ design (systemd unit + EnvironmentFile) applies as is."
 elif echo "$CGROUP" | grep -qE 'docker|containerd|libpod|podman' || echo "$PARENT" | grep -qE 'containerd-shim|conmon'; then
   echo "Runs in a container (docker/podman)."
-  echo "  -> Run Vault Proxy as a sidecar container; see docs/check-service-manager.md."
+  echo "  -> The systemd unit does not apply; see docs/check-service-manager.md."
 elif [ "$PARENT" = "supervisord" ] || ps -o cmd= -p "$PPID_OF" 2>/dev/null | grep -q supervisord; then
   echo "Managed by Supervisor."
   echo "  Details: supervisorctl status"
   echo "  -> Use supervisor programs with priorities; see docs/check-service-manager.md."
 elif [ "$INIT" != "systemd" ] && [ -d /etc/init.d ]; then
   echo "SysV init host. Check /etc/init.d for a script that starts the app."
-  echo "  -> Start Vault Proxy from an init script ordered before the app."
+  echo "  -> The systemd unit does not apply; see docs/check-service-manager.md."
 else
   echo "Started by a script or by hand (parent: ${PARENT:-unknown}), not supervised."
   [ "$HOST_SYSTEMD" = yes ] && echo "  The host has systemd, so moving the app to a systemd unit is the simplest fix."
