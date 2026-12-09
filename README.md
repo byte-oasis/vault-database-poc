@@ -16,7 +16,7 @@ Moving PostgreSQL credentials out of `application.yml` and into HashiCorp Vault,
 | [`docs/postgres-static-role-diagnosis.md`](docs/postgres-static-role-diagnosis.md) | Diagnosing `ALTER ROLE ... PASSWORD` failures for a static role |
 | [`docs/check-service-manager.md`](docs/check-service-manager.md) | Whether the app runs under systemd, and moving it off `nohup` |
 | [`scripts/check-service-manager.sh`](scripts/check-service-manager.sh) | Read-only check script for the above |
-| [`demo/`](demo) | Local demo: Spring Boot app, Vault and PostgreSQL in Docker, credential refresh listener, auth-failure retry |
+| [`demo/`](demo) | Local demo: Spring Boot app, Vault and PostgreSQL in Docker, static-role credential refresher, auth-failure retry |
 
 ## Design in brief
 
@@ -29,7 +29,8 @@ Moving PostgreSQL credentials out of `application.yml` and into HashiCorp Vault,
 5. Spring Cloud Vault logs in with the Role ID and Secret ID, gets a periodic token, and reads the static role's
    database credentials.
 6. After the health check passes, the gateway revokes the host's previous Secret ID.
-7. Vault rotates the database password on its own; the app re-reads it and refreshes the Hikari pool
+7. Vault rotates the database password on its own; app code (not Spring Cloud Vault, which reads static-role
+   credentials only at startup) re-reads it just after each rotation and refreshes the Hikari pool
    (see [`demo/`](demo)).
 
 **Decide first:** how long a Secret ID lives. A long-lived, host-bound Secret ID lets restarts and reboots work by
