@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: demo-app
+  config:
+    import: vault://
+  cloud:
+    vault:
+      uri: ${VAULT_ADDR:http://localhost:8200}
+      # Local demo uses the dev root token. Real environments: AppRole (see README).
+      authentication: TOKEN
+      token: ${VAULT_TOKEN:root}
+      kv:
+        enabled: false
+      database:
+        enabled: true
+        backend: database
+        role: app-static
+        static-role: true
+  datasource:
+    # No username/password here: they come from Vault for every new connection.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/demo}
+    hikari:
+      maximum-pool-size: 5
+      max-lifetime: 300000   # milliseconds (5 min); Hikari does not accept "5m"
+
+vault:
+  db-credentials:
+    read-after-rotation: 2s
+    max-check-interval: 5m
+
+logging:
+  level:
+    io.byteoasis.vault.dbcredentials: DEBUG
