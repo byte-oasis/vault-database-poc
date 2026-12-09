@@ -162,16 +162,16 @@ sequenceDiagram
 
     rect rgb(245, 245, 245)
     Note over App,PG: Steady state
-    Note over App: Lease container schedules next refresh
+    Note over App: Refresher schedules a re-read for just after the next rotation (ttl)
     end
 
     rect rgb(240, 235, 245)
     Note over App,PG: Rotation
     Vault->>PG: Change password
     PG-->>Vault: Done
-    App->>Vault: Re-read creds
+    App->>Vault: Re-read static-creds (refresher timer)
     Vault-->>App: New password
-    Note over App: Listener updates pool
+    Note over App: Refresher updates the Hikari pool
     App->>PG: New connections use new password
     end
 ```
@@ -182,11 +182,11 @@ sequenceDiagram
 
 ### Steady state
 
-A `SecretLeaseContainer` tracks the TTL of the secret and the Vault token, and schedules the next refresh. The app talks to PostgreSQL directly, and Vault is not in the query path. Hikari also retires connections at `max-lifetime`.
+Spring Cloud Vault keeps the Vault token renewed. It does **not** re-read static-role credentials: a `static-creds` response has no renewable lease, so the lease lifecycle settings (`min-renewal`, `expiry-threshold`) never act on it. The app therefore needs its own refresher, which reads the `ttl` Vault returns (seconds until the next rotation) and schedules a re-read just after it. The app talks to PostgreSQL directly, and Vault is not in the query path. Hikari also retires connections at `max-lifetime`.
 
 ### Rotation
 
-Vault changes the PostgreSQL password on its own schedule. Existing sessions keep working, but new connections with the old password fail. Spring Cloud Vault re-reads the credentials and publishes a lease event. Spring Cloud Vault does not update the Hikari pool itself, so a small listener (see the demo project) sets the new username and password on Hikari and soft-evicts old connections.
+Vault changes the PostgreSQL password on its own schedule. Existing sessions keep working, but new connections with the old password fail with `28P01`. With only the Spring Cloud Vault dependencies, nothing updates the pool, so the app slowly loses its connections until it restarts. Two pieces of app code fix this (both in [`demo/`](../demo)): `StaticDbCredentialRefresher` re-reads `static-creds` just after each rotation and sets the new credentials on Hikari, soft-evicting old connections; `AuthRetryDataSource` re-reads and retries once on an authentication failure, covering the seconds before the refresher runs and any forced rotation.
 
 ### Error cases
 
@@ -198,7 +198,7 @@ Vault changes the PostgreSQL password on its own schedule. Existing sessions kee
 
 ### Dynamic roles
 
-Step 1 reads `database/creds/<role>` and Vault issues a new username each time. Spring Cloud Vault renews the lease, and if it cannot, it gets fresh credentials and fires the same event. The listener then also switches the username.
+Step 1 reads `database/creds/<role>` and Vault issues a new username each time. These do come with a renewable lease: Spring Cloud Vault renews it and publishes lease events, so here a lease-event listener (`VaultCredentialRefresher` in the demo) is the right way to update the pool.
 
 ---
 
@@ -273,19 +273,22 @@ spring:
 
 Dependencies: `spring-cloud-starter-vault-config` and `spring-cloud-vault-config-databases`. **Confirm** the Spring Cloud release train that matches your Spring Boot 4.0 version (the demo uses `2025.1.0`) and that it is approved internally.
 
-### Pool refresh listener (outline)
+### Static-role refresher (outline)
 
 ```java
 @Component
-@Profile("vault")
-class VaultCredentialRefresher {
-    // Listen on SecretLeaseContainer. For a SecretLeaseCreatedEvent whose path starts with
-    // the database backend, set username/password on HikariConfigMXBean and call
-    // HikariPoolMXBean.softEvictConnections(). Never log the password.
+@ConditionalOnProperty(name = "spring.cloud.vault.database.static-role", havingValue = "true")
+class StaticDbCredentialRefresher {
+    // On ApplicationReadyEvent, and then on its own schedule:
+    //   read <backend>/static-creds/<role> with VaultOperations;
+    //   if username/password differ from Hikari's, set them on HikariConfigMXBean and call
+    //   HikariPoolMXBean.softEvictConnections() (never log the password);
+    //   schedule the next read at ttl + 5 s, capped at 1 hour; 30 s after an error.
 }
 ```
 
-The complete runnable version is in [`demo/`](../demo) (Docker Compose for Vault and Postgres, setup script, controller, listener).
+The complete runnable version is in [`demo/`](../demo) (Docker Compose for Vault and Postgres, setup script, controller,
+static-role refresher, auth-failure retry, and a lease listener for dynamic roles).
 The deployed version of these properties, with the Secret ID supplied by systemd, is
 [`aap/roles/app-vault/templates/application-vault.properties.j2`](../aap/roles/app-vault/templates/application-vault.properties.j2).
 

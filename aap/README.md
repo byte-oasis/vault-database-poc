@@ -100,8 +100,11 @@ file. The unit has `RestartPreventExitStatus=64 78`, so configuration errors don
 - `hikari.max-lifetime=20m`; keep it shorter than the rotation period.
 - Optional trust store, if the Vault CA isn't in the JVM's default trust store.
 
-**Still needed in the application code:** the pool refresh listener and the single retry on authentication
-failure ([`demo/`](../demo) in this repo). Without them, new connections fail after the first rotation.
+**Still needed in the application code:** `StaticDbCredentialRefresher` and the single retry on authentication
+failure (`AuthRetryDataSource`, `VaultPoolUpdater`), all in [`demo/`](../demo). Spring Cloud Vault reads static-role
+credentials only once at startup, because they carry no renewable lease; the lifecycle settings above do not re-read
+them. Without these classes, new connections fail with `28P01` once Hikari retires the connections opened before
+the first rotation.
 
 ## 7. Issuer token renewal (`playbooks/renew-issuer-token.yml`)
 
