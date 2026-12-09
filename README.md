@@ -68,8 +68,9 @@ The bean is still a `HikariDataSource`; application code doesn't change.
 </dependency>
 ```
 
-It brings `spring-cloud-starter-vault-config`. `spring-cloud-vault-config-databases` is not needed (leaving it in
-does no harm).
+It brings `spring-cloud-starter-vault-config` and `spring-cloud-vault-config-databases`. The latter reads the
+credentials once during startup through `spring.config.import: vault://`, so the app fails fast if Vault is
+unreachable; from then on the starter takes over. Existing Spring Cloud Vault database settings keep working.
 
 ```yaml
 spring:

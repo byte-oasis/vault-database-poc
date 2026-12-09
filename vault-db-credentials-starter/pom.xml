@@ -23,6 +23,12 @@
       <groupId>org.springframework.cloud</groupId>
       <artifactId>spring-cloud-starter-vault-config</artifactId>
     </dependency>
+    <!-- Reads the credentials once during startup (spring.config.import: vault://), so the app fails fast
+         when Vault is unreachable. Everything after startup is handled by this starter. -->
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-vault-config-databases</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.zaxxer</groupId>
       <artifactId>HikariCP</artifactId>
