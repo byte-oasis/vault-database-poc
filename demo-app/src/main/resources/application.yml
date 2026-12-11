@@ -6,9 +6,20 @@ spring:
   cloud:
     vault:
       uri: ${VAULT_ADDR:http://localhost:8200}
-      # Local demo uses the dev root token. See application-approle.yml and the README for real logins.
-      authentication: TOKEN
+      # Keep every spring.cloud.vault.* setting here or in environment variables / system properties:
+      # profile-specific files (application-<profile>.yml) are read too late for the vault:// import above.
+      # Local default: the dev root token. VAULT_AUTH=APPROLE uses the AppRole from scripts/setup-local.sh.
+      authentication: ${VAULT_AUTH:TOKEN}
       token: ${VAULT_TOKEN:root}
+      app-role:
+        role-id: ${VAULT_ROLE_ID:}
+        secret-id: ${VAULT_SECRET_ID:}
+      session:
+        lifecycle:
+          # Renew the token this long before it expires, and treat it as expired (log in again) when a
+          # renewal leaves less than expiry-threshold. Must fit the token's period: see the README.
+          refresh-before-expiry: ${VAULT_REFRESH_BEFORE_EXPIRY:5s}
+          expiry-threshold: ${VAULT_EXPIRY_THRESHOLD:7s}
       kv:
         enabled: false
       database:

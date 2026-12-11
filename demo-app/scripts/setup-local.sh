@@ -31,6 +31,7 @@ $VAULT write auth/approle/role/demo-app token_policies=demo-app token_period=1h 
 
 echo "Ready. Start the app (from the repository root):"
 echo "  TOKEN auth:   mvn -pl demo-app spring-boot:run"
-echo "  AppRole auth: export VAULT_ROLE_ID=\$($VAULT read -field=role_id auth/approle/role/demo-app/role-id)"
+echo "  AppRole auth: export VAULT_AUTH=APPROLE VAULT_REFRESH_BEFORE_EXPIRY=50m VAULT_EXPIRY_THRESHOLD=55m"
+echo "                export VAULT_ROLE_ID=\$($VAULT read -field=role_id auth/approle/role/demo-app/role-id)"
 echo "                export VAULT_SECRET_ID=\$($VAULT write -f -field=secret_id auth/approle/role/demo-app/secret-id)"
-echo "                mvn -pl demo-app spring-boot:run -Dspring-boot.run.profiles=approle"
+echo "                mvn -pl demo-app spring-boot:run"

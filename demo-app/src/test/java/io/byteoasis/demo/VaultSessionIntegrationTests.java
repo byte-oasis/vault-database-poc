@@ -18,7 +18,6 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.vault.authentication.LifecycleAwareSessionManager;
 import org.springframework.vault.authentication.SessionManager;
 import org.springframework.vault.support.VaultToken;
@@ -30,10 +29,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * app if it didn't), and a token renewal that hits a Vault outage keeps the token instead of dropping it.
  */
 @SpringBootTest(properties = {
+        "spring.cloud.vault.authentication=APPROLE",
+        "spring.cloud.vault.token=",
+        // the demo role issues tokens with a 1h period: renew every 10 minutes, re-login below 55 minutes
+        "spring.cloud.vault.session.lifecycle.refresh-before-expiry=50m",
+        "spring.cloud.vault.session.lifecycle.expiry-threshold=55m",
         "spring.cloud.vault.read-timeout=2000",
         "spring.cloud.vault.connection-timeout=2000",
         "vault.db-credentials.self-check.fail-on-warning=true" })
-@ActiveProfiles("approle")
 @EnabledIf("dockerAvailable")
 class VaultSessionIntegrationTests {
 

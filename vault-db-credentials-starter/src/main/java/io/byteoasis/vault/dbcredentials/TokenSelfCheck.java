@@ -192,7 +192,8 @@ public class TokenSelfCheck implements SmartInitializingSingleton {
                     binder.bind(lifecycle + "refresh-before-expiry", Duration.class).orElse(Duration.ofSeconds(5)),
                     binder.bind(lifecycle + "expiry-threshold", Duration.class).orElse(Duration.ofSeconds(7)),
                     binder.bind("spring.cloud.vault.authentication", String.class).orElse("TOKEN").toUpperCase(),
-                    binder.bind("spring.cloud.vault.app-role.secret-id", String.class).isBound());
+                    binder.bind("spring.cloud.vault.app-role.secret-id", String.class)
+                            .map(String::isBlank).map(blank -> !blank).orElse(false));
         }
 
         List<String> notes() {
