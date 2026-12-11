@@ -13,21 +13,23 @@ import javax.sql.DataSource;
 
 import com.zaxxer.hikari.HikariDataSource;
 import io.byteoasis.vault.dbcredentials.StaticCredentialStore;
+import io.byteoasis.vault.dbcredentials.VaultDbCredentialsHealthIndicator;
+import io.byteoasis.vault.dbcredentials.VaultDbCredentialsStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
-import org.testcontainers.DockerClientFactory;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.vault.core.VaultOperations;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * End-to-end: real Vault and PostgreSQL in Docker. Proves the app keeps opening connections after
- * (1) a scheduled rotation and (2) a forced rotation, with no restart.
+ * End-to-end with TOKEN auth: real Vault and PostgreSQL in Docker. Proves the app keeps opening
+ * connections after (1) a scheduled rotation and (2) a forced rotation, with no restart.
  */
 @SpringBootTest(properties = "vault.db-credentials.min-reread-interval=1s")
 @EnabledIf("dockerAvailable")
@@ -42,23 +44,36 @@ class VaultRotationIntegrationTests {
     @Autowired
     VaultOperations vault;
 
+    @Autowired
+    VaultDbCredentialsStatus status;
+
+    @Autowired
+    VaultDbCredentialsHealthIndicator health;
+
     static boolean dockerAvailable() {
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        }
-        catch (Throwable ex) {
-            return false;
-        }
+        return LocalInfrastructure.dockerAvailable();
     }
 
     @BeforeAll
     static void startInfrastructure() throws Exception {
         LocalInfrastructure.start();
+        System.setProperty("spring.cloud.vault.uri", LocalInfrastructure.vaultAddr());
+        System.setProperty("spring.cloud.vault.token", "root");
+        System.setProperty("spring.datasource.url", LocalInfrastructure.jdbcUrl());
     }
 
     @AfterAll
-    static void stopInfrastructure() {
-        LocalInfrastructure.stop();
+    static void clearProperties() {
+        System.clearProperty("spring.cloud.vault.uri");
+        System.clearProperty("spring.cloud.vault.token");
+        System.clearProperty("spring.datasource.url");
+    }
+
+    @Test
+    void rootTokenIsFlaggedAndHealthIsUp() throws Exception {
+        assertThat(currentUser()).isEqualTo("app_user");
+        assertThat(status.selfCheckWarnings()).singleElement().asString().contains("never expires");
+        assertThat(health.health().getStatus()).isEqualTo(Status.UP);
     }
 
     @Test
@@ -74,6 +89,7 @@ class VaultRotationIntegrationTests {
 
         evictPooledConnections();
         assertThat(currentUser()).isEqualTo("app_user");
+        assertThat(status.rotationsPickedUp()).isPositive();
     }
 
     @Test
@@ -87,6 +103,7 @@ class VaultRotationIntegrationTests {
         // The first new connection is refused, Vault is re-read, and the retry succeeds.
         assertThat(currentUser()).isEqualTo("app_user");
         assertThat(store.current().password()).isEqualTo(vaultPassword());
+        assertThat(status.authFailureRetries()).isPositive();
     }
 
     private String currentUser() throws SQLException {

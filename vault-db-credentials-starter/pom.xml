@@ -12,7 +12,7 @@
 
   <artifactId>vault-db-credentials-starter</artifactId>
   <name>Vault static-role DB credentials starter</name>
-  <description>Keeps a Hikari pool on the current password of a Vault database static role.</description>
+  <description>Keeps a Hikari pool on the current password of a Vault database static role, and keeps the Vault token alive.</description>
 
   <dependencies>
     <dependency>
@@ -32,6 +32,18 @@
     <dependency>
       <groupId>com.zaxxer</groupId>
       <artifactId>HikariCP</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <!-- Optional: the vaultDbCredentials health contributor (present with spring-boot-starter-actuator). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-health</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <!-- Optional: Micrometer meters (present with spring-boot-starter-actuator). -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
       <optional>true</optional>
     </dependency>
 

@@ -8,8 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CredentialRefreshSchedulerTests {
 
-    private final VaultDbCredentialsProperties properties = new VaultDbCredentialsProperties(
-            Duration.ofSeconds(2), Duration.ofMinutes(5), Duration.ofSeconds(10), Duration.ofSeconds(30));
+    private final VaultDbCredentialsProperties properties = VaultDbCredentialsProperties.defaults();
 
     @Test
     void readsJustAfterTheNextRotation() {

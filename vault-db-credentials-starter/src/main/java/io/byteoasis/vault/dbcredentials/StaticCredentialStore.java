@@ -17,12 +17,15 @@ public class StaticCredentialStore {
     private final CredentialFetcher fetcher;
     private final Duration minRereadInterval;
     private final Clock clock;
+    private final VaultDbCredentialsStatus status;
     private volatile StaticCredentials current;
 
-    public StaticCredentialStore(CredentialFetcher fetcher, Duration minRereadInterval, Clock clock) {
+    public StaticCredentialStore(CredentialFetcher fetcher, Duration minRereadInterval, Clock clock,
+                                 VaultDbCredentialsStatus status) {
         this.fetcher = fetcher;
         this.minRereadInterval = minRereadInterval;
         this.clock = clock;
+        this.status = status;
     }
 
     /** The credentials to use now; reads Vault on first use. */
@@ -31,7 +34,7 @@ public class StaticCredentialStore {
         if (c == null) {
             synchronized (this) {
                 if (current == null) {
-                    current = fetcher.fetch();
+                    current = fetch(false);
                     log.info("Read database credentials from Vault (user={})", current.username());
                 }
                 c = current;
@@ -47,9 +50,10 @@ public class StaticCredentialStore {
      */
     public synchronized boolean refresh() {
         StaticCredentials previous = current;
-        StaticCredentials fresh = fetcher.fetch();
-        current = fresh;
+        StaticCredentials fresh = fetchFromVault();
         boolean changed = previous != null && !fresh.sameSecretAs(previous);
+        current = fresh;
+        status.recordRead(fresh, changed);
         if (changed) {
             log.info("Picked up rotated database credentials from Vault (user={})", fresh.username());
         }
@@ -73,5 +77,21 @@ public class StaticCredentialStore {
         }
         refresh();
         return !current.sameSecretAs(used);
+    }
+
+    private StaticCredentials fetch(boolean rotated) {
+        StaticCredentials fresh = fetchFromVault();
+        status.recordRead(fresh, rotated);
+        return fresh;
+    }
+
+    private StaticCredentials fetchFromVault() {
+        try {
+            return fetcher.fetch();
+        }
+        catch (RuntimeException ex) {
+            status.recordReadFailure(clock.instant(), ex);
+            throw ex;
+        }
     }
 }

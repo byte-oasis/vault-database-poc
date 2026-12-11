@@ -17,9 +17,12 @@ class VaultCredentialHikariPostProcessor implements BeanPostProcessor {
     private static final Logger log = LoggerFactory.getLogger(VaultCredentialHikariPostProcessor.class);
 
     private final ObjectProvider<StaticCredentialStore> store;
+    private final ObjectProvider<VaultDbCredentialsStatus> status;
 
-    VaultCredentialHikariPostProcessor(ObjectProvider<StaticCredentialStore> store) {
+    VaultCredentialHikariPostProcessor(ObjectProvider<StaticCredentialStore> store,
+                                       ObjectProvider<VaultDbCredentialsStatus> status) {
         this.store = store;
+        this.status = status;
     }
 
     @Override
@@ -35,7 +38,7 @@ class VaultCredentialHikariPostProcessor implements BeanPostProcessor {
                         + "connections can be opened with Vault credentials");
             }
             hikari.setDataSource(new VaultCredentialDataSource(hikari.getJdbcUrl(), hikari.getDriverClassName(),
-                    hikari.getDataSourceProperties(), store::getObject));
+                    hikari.getDataSourceProperties(), store::getObject, status.getObject()));
             hikari.setUsername(null);
             hikari.setPassword(null);
             log.info("DataSource '{}' opens connections with Vault static-role credentials", beanName);
