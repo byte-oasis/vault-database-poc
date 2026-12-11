@@ -33,13 +33,14 @@ class VaultCredentialDataSourceTests {
     private final AtomicReference<String> failWithState = new AtomicReference<>();
     private final MutableClock clock = new MutableClock();
 
+    private final VaultDbCredentialsStatus status = new VaultDbCredentialsStatus();
     private final StaticCredentialStore store = new StaticCredentialStore(() -> {
         vaultReads.incrementAndGet();
         return new StaticCredentials("app_user", vaultPassword.get(), Duration.ofSeconds(60), clock.instant());
-    }, Duration.ofSeconds(10), clock);
+    }, Duration.ofSeconds(10), clock, status);
 
     private final VaultCredentialDataSource dataSource = new VaultCredentialDataSource(URL, null, new Properties(),
-            () -> store);
+            () -> store, status);
 
     private FakeDriver driver;
 
@@ -70,6 +71,7 @@ class VaultCredentialDataSourceTests {
         assertThat(dataSource.getConnection()).isNotNull();
         assertThat(connectAttempts).hasValue(3); // ok, refused, ok
         assertThat(vaultReads).hasValue(2);
+        assertThat(status.authFailureRetries()).isEqualTo(1);
     }
 
     @Test

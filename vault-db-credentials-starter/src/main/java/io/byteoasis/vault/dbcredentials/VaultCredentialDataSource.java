@@ -28,18 +28,20 @@ public class VaultCredentialDataSource implements DataSource {
     private final String driverClassName;
     private final Properties baseProperties = new Properties();
     private final Supplier<StaticCredentialStore> store;
+    private final VaultDbCredentialsStatus status;
     private volatile Driver driver;
     private volatile PrintWriter logWriter;
     private volatile int loginTimeoutSeconds;
 
     public VaultCredentialDataSource(String jdbcUrl, String driverClassName, Properties dataSourceProperties,
-                                     Supplier<StaticCredentialStore> store) {
+                                     Supplier<StaticCredentialStore> store, VaultDbCredentialsStatus status) {
         this.jdbcUrl = jdbcUrl;
         this.driverClassName = driverClassName;
         if (dataSourceProperties != null) {
             this.baseProperties.putAll(dataSourceProperties);
         }
         this.store = store;
+        this.status = status;
     }
 
     @Override
@@ -66,6 +68,7 @@ public class VaultCredentialDataSource implements DataSource {
             }
             log.warn("Database refused the credentials (SQLState {}); retrying once with credentials re-read from Vault",
                     ex.getSQLState());
+            status.recordAuthFailureRetry();
             return connect(credentialStore.current());
         }
     }

@@ -13,10 +13,11 @@ class StaticCredentialStoreTests {
     private final MutableClock clock = new MutableClock();
     private final AtomicReference<String> vaultPassword = new AtomicReference<>("p1");
     private final AtomicInteger reads = new AtomicInteger();
+    private final VaultDbCredentialsStatus status = new VaultDbCredentialsStatus();
     private final StaticCredentialStore store = new StaticCredentialStore(() -> {
         reads.incrementAndGet();
         return new StaticCredentials("app_user", vaultPassword.get(), Duration.ofSeconds(60), clock.instant());
-    }, Duration.ofSeconds(10), clock);
+    }, Duration.ofSeconds(10), clock, status);
 
     @Test
     void readsVaultOnceUntilRefreshed() {
@@ -60,6 +61,23 @@ class StaticCredentialStoreTests {
         int readsBefore = reads.get();
         assertThat(store.refreshAfterAuthFailure(used)).isTrue();
         assertThat(reads).hasValue(readsBefore);
+    }
+
+    @Test
+    void statusCountsReadsRotationsAndFailures() {
+        store.current();
+        vaultPassword.set("p2");
+        store.refresh();
+        assertThat(status.vaultReads()).isEqualTo(2);
+        assertThat(status.rotationsPickedUp()).isEqualTo(1);
+        assertThat(status.username()).isEqualTo("app_user");
+
+        StaticCredentialStore broken = new StaticCredentialStore(() -> {
+            throw new IllegalStateException("Vault sealed");
+        }, Duration.ofSeconds(10), clock, status);
+        org.assertj.core.api.Assertions.assertThatIllegalStateException().isThrownBy(broken::refresh);
+        assertThat(status.vaultReadFailures()).isEqualTo(1);
+        assertThat(status.lastReadError()).contains("Vault sealed");
     }
 
     @Test

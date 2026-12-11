@@ -2,31 +2,42 @@ spring:
   application:
     name: demo-app
   config:
-    import: vault://
+    import: vault://           # reads the static role once at startup, so the app fails fast without Vault
   cloud:
     vault:
       uri: ${VAULT_ADDR:http://localhost:8200}
-      # Local demo uses the dev root token. Real environments: AppRole (see README).
+      # Local demo uses the dev root token. See application-approle.yml and the README for real logins.
       authentication: TOKEN
       token: ${VAULT_TOKEN:root}
       kv:
         enabled: false
       database:
-        enabled: true
+        enabled: true          # these two switch the starter on
+        static-role: true
         backend: database
         role: app-static
-        static-role: true
   datasource:
     # No username/password here: they come from Vault for every new connection.
     url: ${DB_URL:jdbc:postgresql://localhost:5432/demo}
     hikari:
       maximum-pool-size: 5
-      max-lifetime: 300000   # milliseconds (5 min); Hikari does not accept "5m"
+      max-lifetime: 300000     # milliseconds (5 min); Hikari does not accept "5m"
 
 vault:
   db-credentials:
     read-after-rotation: 2s
     max-check-interval: 5m
+    health:
+      max-staleness: 15m
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, metrics
+  endpoint:
+    health:
+      show-details: always     # demo only; use when-authorized in real environments
 
 logging:
   level:
