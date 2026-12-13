@@ -24,23 +24,44 @@ class VaultCredentialDataSourceTests {
 
     private static final String URL = "jdbc:fakevault:test";
 
-    /** What the "database" currently accepts. */
+    /** The password the "database" currently accepts. */
     private final AtomicReference<String> dbPassword = new AtomicReference<>("p1");
-    /** What Vault currently returns. */
+    /** The password Vault would issue next. */
     private final AtomicReference<String> vaultPassword = new AtomicReference<>("p1");
-    private final AtomicInteger vaultReads = new AtomicInteger();
+    private final AtomicInteger vaultIssues = new AtomicInteger(1);
     private final AtomicInteger connectAttempts = new AtomicInteger();
     private final AtomicReference<String> failWithState = new AtomicReference<>();
     private final MutableClock clock = new MutableClock();
 
     private final VaultDbCredentialsStatus status = new VaultDbCredentialsStatus();
-    private final StaticCredentialStore store = new StaticCredentialStore(() -> {
-        vaultReads.incrementAndGet();
-        return new StaticCredentials("app_user", vaultPassword.get(), Duration.ofSeconds(60), clock.instant());
-    }, Duration.ofSeconds(10), clock, status);
+
+    /** Hands out credentials; after a refused login it issues new ones if Vault has a different password. */
+    private final CredentialSource source = new CredentialSource() {
+        private DbCredentials current = creds("p1");
+
+        @Override
+        public DbCredentials current() {
+            return current;
+        }
+
+        @Override
+        public boolean replaceAfterAuthFailure(DbCredentials used) {
+            if (vaultPassword.get().equals(used.password())) {
+                return false;
+            }
+            vaultIssues.incrementAndGet();
+            current = creds(vaultPassword.get());
+            return true;
+        }
+    };
 
     private final VaultCredentialDataSource dataSource = new VaultCredentialDataSource(URL, null, new Properties(),
-            () -> store, status);
+            () -> source, status);
+
+    private DbCredentials creds(String password) {
+        return new DbCredentials("v-app-" + password, password, "lease-" + password, Duration.ofHours(1), true,
+                clock.instant(), clock.instant(), clock.instant().plus(Duration.ofHours(1)));
+    }
 
     private FakeDriver driver;
 
@@ -62,22 +83,20 @@ class VaultCredentialDataSourceTests {
     }
 
     @Test
-    void forcedRotationIsRecoveredWithOneRetry() throws SQLException {
+    void revokedUserIsRecoveredWithOneRetry() throws SQLException {
         dataSource.getConnection();
-        dbPassword.set("p2");          // Vault rotated the database password ...
-        vaultPassword.set("p2");       // ... and serves the new one
-        clock.advance(Duration.ofSeconds(11));
+        dbPassword.set("p2");          // the lease was revoked early; Vault would now issue a new user ...
+        vaultPassword.set("p2");
 
         assertThat(dataSource.getConnection()).isNotNull();
         assertThat(connectAttempts).hasValue(3); // ok, refused, ok
-        assertThat(vaultReads).hasValue(2);
+        assertThat(vaultIssues).hasValue(2);
         assertThat(status.authFailureRetries()).isEqualTo(1);
     }
 
     @Test
-    void doesNotRetryWhenVaultHasNothingNewer() {
+    void doesNotRetryWhenNoNewCredentialsCanBeHad() {
         dbPassword.set("p2");
-        clock.advance(Duration.ofSeconds(11));
 
         assertThatExceptionOfType(SQLException.class).isThrownBy(dataSource::getConnection)
                 .satisfies(ex -> assertThat(ex.getSQLState()).isEqualTo("28P01"));
@@ -89,7 +108,7 @@ class VaultCredentialDataSourceTests {
         failWithState.set("08001");
         assertThatExceptionOfType(SQLException.class).isThrownBy(dataSource::getConnection);
         assertThat(connectAttempts).hasValue(1);
-        assertThat(vaultReads).hasValue(1);
+        assertThat(vaultIssues).hasValue(1);
     }
 
     @Test

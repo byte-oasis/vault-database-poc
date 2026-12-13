@@ -16,11 +16,11 @@ class TokenSelfCheckTests {
 
     /** The recommended settings for a token with a 24h period. */
     private static final Settings RECOMMENDED = new Settings(true, Duration.ofHours(23), Duration.parse("PT23H5M"),
-            "CERT", false);
+            "CERT", false, false);
 
     /** Spring Cloud Vault's defaults. */
     private static final Settings DEFAULTS = new Settings(true, Duration.ofSeconds(5), Duration.ofSeconds(7),
-            "APPROLE", true);
+            "APPROLE", true, false);
 
     private static Map<String, Object> lookup(Object... keyValues) {
         Map<String, Object> data = new HashMap<>();
@@ -81,7 +81,7 @@ class TokenSelfCheckTests {
 
     @Test
     void thresholdMustExceedRefreshBeforeExpiry() {
-        Settings inverted = new Settings(true, Duration.ofHours(2), Duration.ofHours(1), "CERT", false);
+        Settings inverted = new Settings(true, Duration.ofHours(2), Duration.ofHours(1), "CERT", false, false);
         assertThat(TokenSelfCheck.evaluate(periodic24h(), inverted))
                 .singleElement().asString().contains("should be greater than refresh-before-expiry");
     }
@@ -95,8 +95,15 @@ class TokenSelfCheckTests {
 
     @Test
     void disabledLifecycleIsReported() {
-        Settings off = new Settings(false, Duration.ofSeconds(5), Duration.ofSeconds(7), "CERT", false);
+        Settings off = new Settings(false, Duration.ofSeconds(5), Duration.ofSeconds(7), "CERT", false, false);
         assertThat(TokenSelfCheck.evaluate(periodic24h(), off)).anyMatch(w -> w.contains("never renewed"));
+    }
+
+    @Test
+    void springCloudVaultDatabaseImportIsReported() {
+        Settings both = new Settings(true, Duration.ofHours(23), Duration.parse("PT23H5M"), "CERT", false, true);
+        assertThat(TokenSelfCheck.evaluate(periodic24h(), both)).singleElement().asString()
+                .contains("spring.cloud.vault.database.enabled=true");
     }
 
     @Test

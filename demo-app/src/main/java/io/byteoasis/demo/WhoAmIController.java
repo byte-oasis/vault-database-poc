@@ -8,20 +8,20 @@ import java.util.Map;
 
 import javax.sql.DataSource;
 
-import io.byteoasis.vault.dbcredentials.StaticCredentialStore;
-import io.byteoasis.vault.dbcredentials.StaticCredentials;
+import io.byteoasis.vault.dbcredentials.DbCredentialManager;
+import io.byteoasis.vault.dbcredentials.DbCredentials;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Shows which database user the app is connected as. Never returns the password. */
+/** Shows which database user the app is connected as, and when its lease ends. Never returns the password. */
 @RestController
 class WhoAmIController {
 
     private final DataSource dataSource;
-    private final StaticCredentialStore credentials;
+    private final DbCredentialManager credentials;
 
-    WhoAmIController(DataSource dataSource, StaticCredentialStore credentials) {
+    WhoAmIController(DataSource dataSource, DbCredentialManager credentials) {
         this.dataSource = dataSource;
         this.credentials = credentials;
     }
@@ -32,11 +32,11 @@ class WhoAmIController {
              Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("select current_user")) {
             rs.next();
-            StaticCredentials current = credentials.current();
+            DbCredentials current = credentials.current();
             return Map.of(
                     "dbUser", rs.getString(1),
-                    "credentialsReadAt", current.fetchedAt().toString(),
-                    "nextRotationAfterRead", current.ttl().toString());
+                    "credentialsIssuedAt", current.issuedAt().toString(),
+                    "leaseExpiresAt", current.expiresAt().toString());
         }
     }
 }

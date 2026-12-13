@@ -1,19 +1,18 @@
 package io.byteoasis.vault.dbcredentials;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * What the starter has seen so far: Vault reads, rotations picked up, database retries and the Vault
- * token's life. The health indicator and the metrics read from here; nothing here holds a secret.
+ * What the starter has seen so far: credentials issued and renewed, retries, and the Vault token's life.
+ * The health indicator and the metrics read from here; nothing here holds a secret.
  */
 public class VaultDbCredentialsStatus {
 
     /** State of the Vault token the application logs in with. */
     public enum TokenState {
-        /** No login seen since this starter came up (the first login happens during config import). */
+        /** No login seen yet. */
         UNKNOWN,
         /** Logged in or renewed successfully. */
         ACTIVE,
@@ -25,9 +24,11 @@ public class VaultDbCredentialsStatus {
         LOGIN_FAILED
     }
 
-    private final AtomicLong vaultReads = new AtomicLong();
-    private final AtomicLong vaultReadFailures = new AtomicLong();
-    private final AtomicLong rotationsPickedUp = new AtomicLong();
+    private final AtomicLong issued = new AtomicLong();
+    private final AtomicLong rotations = new AtomicLong();
+    private final AtomicLong issueFailures = new AtomicLong();
+    private final AtomicLong renewals = new AtomicLong();
+    private final AtomicLong renewalFailures = new AtomicLong();
     private final AtomicLong authFailureRetries = new AtomicLong();
     private final AtomicLong tokenLogins = new AtomicLong();
     private final AtomicLong tokenLoginFailures = new AtomicLong();
@@ -35,39 +36,53 @@ public class VaultDbCredentialsStatus {
     private final AtomicLong tokenRenewalFailures = new AtomicLong();
     private final AtomicLong tokenDrops = new AtomicLong();
 
-    private volatile Instant lastSuccessfulRead;
-    private volatile Instant lastFailedRead;
-    private volatile String lastReadError;
     private volatile String username;
-    private volatile Duration ttlAtLastRead;
+    private volatile Instant issuedAt;
+    private volatile Instant leaseExpiresAt;
+    private volatile Instant lastFailureAt;
+    private volatile String lastError;
     private volatile TokenState tokenState = TokenState.UNKNOWN;
     private volatile Instant tokenStateChangedAt;
     private volatile List<String> selfCheckWarnings = List.of();
     private volatile boolean selfCheckDone;
 
-    // --- credential side -------------------------------------------------------------------
+    // --- credentials --------------------------------------------------------------------------
 
-    void recordRead(StaticCredentials credentials, boolean rotated) {
-        vaultReads.incrementAndGet();
-        lastSuccessfulRead = credentials.fetchedAt();
-        username = credentials.username();
-        ttlAtLastRead = credentials.ttl();
-        if (rotated) {
-            rotationsPickedUp.incrementAndGet();
+    void recordIssue(DbCredentials credentials, boolean rotation) {
+        issued.incrementAndGet();
+        if (rotation) {
+            rotations.incrementAndGet();
         }
+        username = credentials.username();
+        issuedAt = credentials.issuedAt();
+        leaseExpiresAt = credentials.expiresAt();
     }
 
-    void recordReadFailure(Instant at, RuntimeException ex) {
-        vaultReadFailures.incrementAndGet();
-        lastFailedRead = at;
-        lastReadError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+    void recordIssueFailure(Instant at, RuntimeException ex) {
+        issueFailures.incrementAndGet();
+        recordError(at, ex);
+    }
+
+    void recordRenewal(DbCredentials credentials) {
+        renewals.incrementAndGet();
+        leaseExpiresAt = credentials.expiresAt();
+    }
+
+    void recordRenewalFailure(Instant at, RuntimeException ex) {
+        renewalFailures.incrementAndGet();
+        recordError(at, ex);
     }
 
     void recordAuthFailureRetry() {
         authFailureRetries.incrementAndGet();
     }
 
-    // --- token side ------------------------------------------------------------------------
+    private void recordError(Instant at, RuntimeException ex) {
+        lastFailureAt = at;
+        lastError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+    }
+
+    // --- token ---------------------------------------------------------------------------------
 
     void recordLogin(Instant at) {
         tokenLogins.incrementAndGet();
@@ -79,24 +94,28 @@ public class VaultDbCredentialsStatus {
         setTokenState(TokenState.LOGIN_FAILED, at);
     }
 
-    void recordRenewal(Instant at) {
+    void recordTokenRenewal(Instant at) {
         tokenRenewals.incrementAndGet();
         setTokenState(TokenState.ACTIVE, at);
     }
 
-    void recordRenewalFailure(Instant at, boolean dropped) {
+    void recordTokenRenewalFailure(Instant at, boolean dropped) {
         tokenRenewalFailures.incrementAndGet();
         if (dropped) {
-            recordDrop(at);
+            recordTokenDrop(at);
         }
         else {
             setTokenState(TokenState.RENEWAL_FAILED, at);
         }
     }
 
-    void recordDrop(Instant at) {
+    void recordTokenDrop(Instant at) {
         tokenDrops.incrementAndGet();
         setTokenState(TokenState.DROPPED, at);
+    }
+
+    void markTokenActive(Instant at) {
+        setTokenState(TokenState.ACTIVE, at);
     }
 
     private void setTokenState(TokenState state, Instant at) {
@@ -109,18 +128,26 @@ public class VaultDbCredentialsStatus {
         selfCheckDone = true;
     }
 
-    // --- read side -------------------------------------------------------------------------
+    // --- read side -----------------------------------------------------------------------------
 
-    public long vaultReads() {
-        return vaultReads.get();
+    public long issued() {
+        return issued.get();
     }
 
-    public long vaultReadFailures() {
-        return vaultReadFailures.get();
+    public long rotations() {
+        return rotations.get();
     }
 
-    public long rotationsPickedUp() {
-        return rotationsPickedUp.get();
+    public long issueFailures() {
+        return issueFailures.get();
+    }
+
+    public long renewals() {
+        return renewals.get();
+    }
+
+    public long renewalFailures() {
+        return renewalFailures.get();
     }
 
     public long authFailureRetries() {
@@ -147,24 +174,24 @@ public class VaultDbCredentialsStatus {
         return tokenDrops.get();
     }
 
-    public Instant lastSuccessfulRead() {
-        return lastSuccessfulRead;
-    }
-
-    public Instant lastFailedRead() {
-        return lastFailedRead;
-    }
-
-    public String lastReadError() {
-        return lastReadError;
-    }
-
     public String username() {
         return username;
     }
 
-    public Duration ttlAtLastRead() {
-        return ttlAtLastRead;
+    public Instant issuedAt() {
+        return issuedAt;
+    }
+
+    public Instant leaseExpiresAt() {
+        return leaseExpiresAt;
+    }
+
+    public Instant lastFailureAt() {
+        return lastFailureAt;
+    }
+
+    public String lastError() {
+        return lastError;
     }
 
     public TokenState tokenState() {

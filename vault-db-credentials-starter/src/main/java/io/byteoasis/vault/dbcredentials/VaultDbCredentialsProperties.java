@@ -6,24 +6,28 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
- * Tuning for {@code vault.db-credentials.*}. Which role to read comes from
- * {@code spring.cloud.vault.database.backend} and {@code spring.cloud.vault.database.role}; how the
- * application logs in to Vault comes from {@code spring.cloud.vault.*}.
+ * {@code vault.db-credentials.*}. Setting {@code role} switches the starter on. How the application logs in
+ * to Vault comes from {@code spring.cloud.vault.*}.
  *
- * @param readAfterRotation  how long after the expected rotation to re-read Vault
- * @param maxCheckInterval   re-read at least this often (covers forced rotations and clock skew)
- * @param minRereadInterval  after an authentication failure, re-read Vault at most this often
- * @param retryInterval      wait before trying again when Vault can't be read
+ * @param backend            mount path of the database secrets engine
+ * @param role               dynamic role to read credentials from ({@code <backend>/creds/<role>})
+ * @param rotateBefore       get new credentials once less than this is left on the lease (capped at a third of
+ *                           the lease duration); this is how long old connections have to finish
+ * @param retryInterval      wait before trying again when Vault can't be reached
+ * @param minRotateInterval  after the database refuses a login, get new credentials at most this often
+ * @param revokeOnShutdown   revoke the lease when the application stops, so Vault drops the user at once
  * @param session            how the Vault token is looked after
  * @param selfCheck          the token check made once at startup
  * @param health             the {@code vaultDbCredentials} health contributor
  */
 @ConfigurationProperties("vault.db-credentials")
 public record VaultDbCredentialsProperties(
-        @DefaultValue("2s") Duration readAfterRotation,
-        @DefaultValue("5m") Duration maxCheckInterval,
-        @DefaultValue("10s") Duration minRereadInterval,
+        @DefaultValue("database") String backend,
+        String role,
+        @DefaultValue("10m") Duration rotateBefore,
         @DefaultValue("30s") Duration retryInterval,
+        @DefaultValue("10s") Duration minRotateInterval,
+        @DefaultValue("true") boolean revokeOnShutdown,
         @DefaultValue Session session,
         @DefaultValue SelfCheck selfCheck,
         @DefaultValue Health health) {
@@ -43,17 +47,7 @@ public record VaultDbCredentialsProperties(
     public record SelfCheck(@DefaultValue("true") boolean enabled, @DefaultValue("false") boolean failOnWarning) {
     }
 
-    /**
-     * @param enabled       register the {@code vaultDbCredentials} health contributor (needs spring-boot-health)
-     * @param maxStaleness  report DOWN when Vault has not been read successfully for this long
-     */
-    public record Health(@DefaultValue("true") boolean enabled, @DefaultValue("15m") Duration maxStaleness) {
-    }
-
-    /** Defaults, for tests and for code that builds the starter by hand. */
-    public static VaultDbCredentialsProperties defaults() {
-        return new VaultDbCredentialsProperties(Duration.ofSeconds(2), Duration.ofMinutes(5), Duration.ofSeconds(10),
-                Duration.ofSeconds(30), new Session(true), new SelfCheck(true, false),
-                new Health(true, Duration.ofMinutes(15)));
+    /** @param enabled register the {@code vaultDbCredentials} health contributor (needs spring-boot-health) */
+    public record Health(@DefaultValue("true") boolean enabled) {
     }
 }
