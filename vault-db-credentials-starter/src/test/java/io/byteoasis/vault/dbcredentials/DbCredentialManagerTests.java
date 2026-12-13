@@ -71,14 +71,18 @@ class DbCredentialManagerTests {
     }
 
     @Test
-    void shortLeasesUseAThirdOfTheLeaseAsMargin() {
+    void shortLeasesUseAQuarterOfTheLeaseAsMarginAndStillRenew() {
         DbCredentialManager m = manager(Duration.ofSeconds(30));
         vault.maxTtl = Duration.ofSeconds(30);
         DbCredentials first = m.current();
         assertThat(m.nextActionAt()).isEqualTo(first.issuedAt().plusSeconds(20));
-        step(m); // 20 s in: renewal and rotation are both due; with 10 s left the rotation wins
+        step(m); // 20 s in: renewal, which comes back with only 10 s (max TTL)
+        assertThat(status.renewals()).isEqualTo(1);
+        assertThat(rotatedTo).isEmpty();
+        step(m); // 7.5 s before the end: rotation
         assertThat(rotatedTo).hasSize(1);
-        assertThat(first.remaining(clock.instant())).isEqualTo(Duration.ofSeconds(10));
+        assertThat(m.current().username()).isEqualTo("v-app-2");
+        assertThat(Duration.between(clock.instant(), first.issuedAt().plusSeconds(30))).isEqualTo(Duration.ofMillis(7500));
     }
 
     @Test

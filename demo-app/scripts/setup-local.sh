@@ -41,4 +41,4 @@ echo "  AppRole auth: export VAULT_AUTH=APPROLE VAULT_REFRESH_BEFORE_EXPIRY=50m 
 echo "                export VAULT_ROLE_ID=\$($VAULT read -field=role_id auth/approle/role/demo-app/role-id)"
 echo "                export VAULT_SECRET_ID=\$($VAULT write -f -field=secret_id auth/approle/role/demo-app/secret-id)"
 echo "                mvn -pl demo-app spring-boot:run"
-echo "Watch it: curl localhost:8080/whoami  (a new database user about every 4 minutes)"
+echo "Watch it: curl localhost:8080/whoami  (a new database user about every 4.5 minutes)"

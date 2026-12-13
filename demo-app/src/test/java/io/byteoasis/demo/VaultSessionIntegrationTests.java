@@ -85,7 +85,7 @@ class VaultSessionIntegrationTests {
         assertThat(status.tokenState()).isEqualTo(TokenState.ACTIVE);
         assertThat(currentUser()).startsWith("v-");
         assertThat(health.health().getStatus()).isEqualTo(Status.UP);
-        assertThat(meters.find("vault.db.credentials.reads").functionCounter()).isNotNull();
+        assertThat(meters.find("vault.db.credentials.issued").functionCounter()).isNotNull();
     }
 
     @Test

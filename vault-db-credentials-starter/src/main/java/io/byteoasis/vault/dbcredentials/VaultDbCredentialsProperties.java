@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param backend            mount path of the database secrets engine
  * @param role               dynamic role to read credentials from ({@code <backend>/creds/<role>})
- * @param rotateBefore       get new credentials once less than this is left on the lease (capped at a third of
+ * @param rotateBefore       get new credentials once less than this is left on the lease (capped at a quarter of
  *                           the lease duration); this is how long old connections have to finish
  * @param retryInterval      wait before trying again when Vault can't be reached
  * @param minRotateInterval  after the database refuses a login, get new credentials at most this often

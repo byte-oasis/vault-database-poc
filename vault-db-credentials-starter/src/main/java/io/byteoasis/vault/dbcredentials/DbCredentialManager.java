@@ -20,7 +20,7 @@ import org.slf4j.LoggerFactory;
  * <ul>
  * <li><b>Renew</b> two thirds of the way through the current lease. Vault extends it, but never past the
  * role's {@code max_ttl}; close to that, renewals come back shorter.</li>
- * <li><b>Rotate</b> once less than {@code min(rotate-before, D/3)} is left: get new credentials (Vault creates
+ * <li><b>Rotate</b> once less than {@code min(rotate-before, D/4)} is left: get new credentials (Vault creates
  * a new database user), switch new connections to them, and tell the pool to retire connections of the old
  * user. The old user keeps working until its lease ends, which gives in-flight work that long to finish.</li>
  * <li><b>Rotate at once</b> when Vault says the lease is gone (revoked, or its token was revoked), when the
@@ -247,8 +247,9 @@ public class DbCredentialManager implements CredentialSource {
     }
 
     private Duration rotationMargin(DbCredentials c) {
-        Duration third = c.issuedDuration().dividedBy(3);
-        return rotateBefore.compareTo(third) < 0 ? rotateBefore : third;
+        // A quarter at most, so the first renewal (two thirds in) always comes before the rotation point.
+        Duration quarter = c.issuedDuration().dividedBy(4);
+        return rotateBefore.compareTo(quarter) < 0 ? rotateBefore : quarter;
     }
 
     private synchronized void reschedule() {

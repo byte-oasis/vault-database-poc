@@ -29,7 +29,7 @@ vault:
   db-credentials:
     backend: database
     role: app-dynamic          # setting this switches the starter on
-    rotate-before: 10m         # capped at a third of the lease; the demo role's 2m lease gives 40s
+    rotate-before: 10m         # capped at a quarter of the lease; the demo role's 2m lease gives 30s
 
 management:
   endpoints:
