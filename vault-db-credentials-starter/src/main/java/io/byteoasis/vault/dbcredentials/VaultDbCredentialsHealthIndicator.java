@@ -10,47 +10,51 @@ import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
 
 /**
- * {@code vaultDbCredentials} health: UP while Vault has been read successfully within
- * {@code vault.db-credentials.health.max-staleness}. It never calls Vault itself; it reports what the
- * starter has already seen. Existing pooled connections keep working while this is DOWN, so it is a
- * signal for operators, not a reason to restart the application; keep it out of the liveness group.
+ * {@code vaultDbCredentials} health: UP while the application holds credentials whose lease has not ended;
+ * DOWN when it holds none or the lease has run out (Vault has dropped that database user). It never calls
+ * Vault itself; it reports what the starter has already seen. Keep it out of the liveness group: a restart
+ * does not help while Vault is unreachable.
  */
 public class VaultDbCredentialsHealthIndicator implements HealthIndicator {
 
     private final VaultDbCredentialsStatus status;
-    private final Duration maxStaleness;
     private final Clock clock;
 
-    public VaultDbCredentialsHealthIndicator(VaultDbCredentialsStatus status, Duration maxStaleness, Clock clock) {
+    public VaultDbCredentialsHealthIndicator(VaultDbCredentialsStatus status, Clock clock) {
         this.status = status;
-        this.maxStaleness = maxStaleness;
         this.clock = clock;
     }
 
     @Override
     public Health health() {
-        Instant last = status.lastSuccessfulRead();
+        Instant now = clock.instant();
+        Instant expires = status.leaseExpiresAt();
         Health.Builder builder;
-        if (last == null) {
-            builder = (status.vaultReadFailures() > 0) ? Health.down() : Health.unknown();
+        if (expires == null) {
+            builder = (status.issueFailures() > 0) ? Health.down() : Health.unknown();
         }
-        else if (Duration.between(last, clock.instant()).compareTo(maxStaleness) > 0) {
-            builder = Health.down().withDetail("reason",
-                    "Vault not read successfully for more than " + TokenSelfCheck.human(maxStaleness));
+        else if (!now.isBefore(expires)) {
+            builder = Health.down().withDetail("reason", "the database lease ended at " + expires
+                    + " and no new credentials could be obtained");
         }
         else {
             builder = Health.up();
         }
         Map<String, Object> credentials = new LinkedHashMap<>();
         putIfNotNull(credentials, "username", status.username());
-        putIfNotNull(credentials, "lastSuccessfulRead", last);
-        putIfNotNull(credentials, "ttlAtLastRead", status.ttlAtLastRead());
-        credentials.put("rotationsPickedUp", status.rotationsPickedUp());
-        credentials.put("authFailureRetries", status.authFailureRetries());
-        credentials.put("vaultReadFailures", status.vaultReadFailures());
-        if (status.lastFailedRead() != null && (last == null || status.lastFailedRead().isAfter(last))) {
-            credentials.put("lastReadError", status.lastReadError());
+        putIfNotNull(credentials, "issuedAt", status.issuedAt());
+        putIfNotNull(credentials, "leaseExpiresAt", expires);
+        if (expires != null && now.isBefore(expires)) {
+            credentials.put("leaseRemaining", Duration.between(now, expires).withNanos(0).toString());
         }
+        credentials.put("issued", status.issued());
+        credentials.put("rotations", status.rotations());
+        credentials.put("renewals", status.renewals());
+        credentials.put("renewalFailures", status.renewalFailures());
+        credentials.put("issueFailures", status.issueFailures());
+        credentials.put("authFailureRetries", status.authFailureRetries());
+        putIfNotNull(credentials, "lastError", status.lastError());
+        putIfNotNull(credentials, "lastErrorAt", status.lastFailureAt());
         Map<String, Object> token = new LinkedHashMap<>();
         token.put("state", status.tokenState());
         putIfNotNull(token, "since", status.tokenStateChangedAt());
@@ -66,7 +70,7 @@ public class VaultDbCredentialsHealthIndicator implements HealthIndicator {
 
     private static void putIfNotNull(Map<String, Object> map, String key, Object value) {
         if (value != null) {
-            map.put(key, (value instanceof Instant || value instanceof Duration) ? value.toString() : value);
+            map.put(key, (value instanceof Instant) ? value.toString() : value);
         }
     }
 }

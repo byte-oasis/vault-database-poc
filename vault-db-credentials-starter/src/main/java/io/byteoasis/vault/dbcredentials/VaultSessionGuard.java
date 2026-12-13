@@ -1,6 +1,7 @@
 package io.byteoasis.vault.dbcredentials;
 
 import java.time.Clock;
+import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +28,9 @@ import org.springframework.vault.support.LeaseStrategy;
  * {@code LeaseStrategy.retainOnIoError()}: a renewal that fails because Vault was briefly unreachable keeps
  * the token and is tried again at the next scheduled renewal, instead of dropping the token and forcing a
  * new login (which needs a secret ID or certificate that may no longer be valid).</li>
- * <li>Listens to login and renewal events so they show up in the health details, the metrics and the logs.</li>
+ * <li>Listens to login and renewal events so they show up in the health details, the metrics and the logs,
+ * and tells the {@link DbCredentialManager} about a new login: database leases belong to the token that
+ * created them and are revoked with it, so new credentials are fetched under the new token.</li>
  * </ul>
  *
  * It only changes behaviour when the session manager is a {@link LifecycleAwareSessionManagerSupport}
@@ -42,14 +45,16 @@ public class VaultSessionGuard implements SmartInitializingSingleton {
     private final boolean retainTokenOnIoError;
     private final Clock clock;
     private final LeaseStrategy leaseStrategy;
+    private final List<Runnable> onNewLogin;
 
     public VaultSessionGuard(ObjectProvider<SessionManager> sessionManager, VaultDbCredentialsStatus status,
-                             boolean retainTokenOnIoError, Clock clock) {
+                             boolean retainTokenOnIoError, Clock clock, List<Runnable> onNewLogin) {
         this.sessionManager = sessionManager;
         this.status = status;
         this.retainTokenOnIoError = retainTokenOnIoError;
         this.clock = clock;
         this.leaseStrategy = retainTokenOnIoError ? LeaseStrategy.retainOnIoError() : LeaseStrategy.dropOnError();
+        this.onNewLogin = List.copyOf(onNewLogin);
     }
 
     @Override
@@ -78,15 +83,16 @@ public class VaultSessionGuard implements SmartInitializingSingleton {
 
     void onEvent(AuthenticationEvent event) {
         if (event instanceof AfterLoginTokenRenewedEvent) {
-            status.recordRenewal(clock.instant());
+            status.recordTokenRenewal(clock.instant());
             log.debug("Vault token renewed");
         }
         else if (event instanceof AfterLoginEvent) {
             status.recordLogin(clock.instant());
             log.info("Logged in to Vault");
+            onNewLogin.forEach(Runnable::run);
         }
         else if (event instanceof LoginTokenExpiredEvent) {
-            status.recordDrop(clock.instant());
+            status.recordTokenDrop(clock.instant());
             log.warn("Vault token dropped: its TTL fell below spring.cloud.vault.session.lifecycle.expiry-threshold; "
                     + "the next Vault call logs in again");
         }
@@ -95,7 +101,7 @@ public class VaultSessionGuard implements SmartInitializingSingleton {
     void onError(AuthenticationErrorEvent event) {
         if (event instanceof LoginTokenRenewalFailedEvent) {
             boolean dropped = leaseStrategy.shouldDrop(event.getException());
-            status.recordRenewalFailure(clock.instant(), dropped);
+            status.recordTokenRenewalFailure(clock.instant(), dropped);
             if (dropped) {
                 log.warn("Vault token renewal failed and the token was dropped; the next Vault call logs in again: {}",
                         rootMessage(event.getException()));

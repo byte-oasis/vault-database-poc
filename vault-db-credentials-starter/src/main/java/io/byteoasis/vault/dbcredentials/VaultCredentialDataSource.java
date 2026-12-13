@@ -15,10 +15,10 @@ import javax.sql.DataSource;
 import org.slf4j.LoggerFactory;
 
 /**
- * The DataSource Hikari uses to open each new physical connection. Every connection is opened with
- * the credentials currently held by the {@link StaticCredentialStore}, so the pool never holds a
- * stale password. If the database refuses them (SQLState class 28), Vault is re-read and the
- * connection is attempted once more. Existing pooled connections are not affected by a rotation.
+ * The DataSource Hikari uses to open each new physical connection. Every connection is opened with the
+ * credentials the {@link CredentialSource} holds now, so after a rotation new connections log in as the new
+ * database user. If the database refuses them (SQLState class 28, e.g. the lease was revoked early), new
+ * credentials are fetched and the connection is attempted once more.
  */
 public class VaultCredentialDataSource implements DataSource {
 
@@ -27,14 +27,14 @@ public class VaultCredentialDataSource implements DataSource {
     private final String jdbcUrl;
     private final String driverClassName;
     private final Properties baseProperties = new Properties();
-    private final Supplier<StaticCredentialStore> store;
+    private final Supplier<CredentialSource> store;
     private final VaultDbCredentialsStatus status;
     private volatile Driver driver;
     private volatile PrintWriter logWriter;
     private volatile int loginTimeoutSeconds;
 
     public VaultCredentialDataSource(String jdbcUrl, String driverClassName, Properties dataSourceProperties,
-                                     Supplier<StaticCredentialStore> store, VaultDbCredentialsStatus status) {
+                                     Supplier<CredentialSource> store, VaultDbCredentialsStatus status) {
         this.jdbcUrl = jdbcUrl;
         this.driverClassName = driverClassName;
         if (dataSourceProperties != null) {
@@ -46,8 +46,8 @@ public class VaultCredentialDataSource implements DataSource {
 
     @Override
     public Connection getConnection() throws SQLException {
-        StaticCredentialStore credentialStore = store.get();
-        StaticCredentials used = credentialStore.current();
+        CredentialSource credentialStore = store.get();
+        DbCredentials used = credentialStore.current();
         try {
             return connect(used);
         }
@@ -57,7 +57,7 @@ public class VaultCredentialDataSource implements DataSource {
             }
             boolean newer;
             try {
-                newer = credentialStore.refreshAfterAuthFailure(used);
+                newer = credentialStore.replaceAfterAuthFailure(used);
             }
             catch (RuntimeException vaultFailure) {
                 ex.addSuppressed(vaultFailure);
@@ -66,7 +66,7 @@ public class VaultCredentialDataSource implements DataSource {
             if (!newer) {
                 throw ex;
             }
-            log.warn("Database refused the credentials (SQLState {}); retrying once with credentials re-read from Vault",
+            log.warn("Database refused the credentials (SQLState {}); retrying once with new credentials from Vault",
                     ex.getSQLState());
             status.recordAuthFailureRetry();
             return connect(credentialStore.current());
@@ -79,7 +79,7 @@ public class VaultCredentialDataSource implements DataSource {
         return getConnection();
     }
 
-    private Connection connect(StaticCredentials credentials) throws SQLException {
+    private Connection connect(DbCredentials credentials) throws SQLException {
         Properties props = new Properties();
         props.putAll(baseProperties);
         props.setProperty("user", credentials.username());

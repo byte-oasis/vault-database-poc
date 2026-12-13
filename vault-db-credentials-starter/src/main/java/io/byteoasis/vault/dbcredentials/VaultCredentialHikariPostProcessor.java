@@ -9,17 +9,17 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 
 /**
  * Points every {@link HikariDataSource} at a {@link VaultCredentialDataSource} before its pool starts,
- * so new physical connections always use the current Vault credentials. The bean stays a
+ * so new physical connections always log in with the current Vault credentials. The bean stays a
  * HikariDataSource; nothing in the application has to change.
  */
 class VaultCredentialHikariPostProcessor implements BeanPostProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(VaultCredentialHikariPostProcessor.class);
 
-    private final ObjectProvider<StaticCredentialStore> store;
+    private final ObjectProvider<CredentialSource> store;
     private final ObjectProvider<VaultDbCredentialsStatus> status;
 
-    VaultCredentialHikariPostProcessor(ObjectProvider<StaticCredentialStore> store,
+    VaultCredentialHikariPostProcessor(ObjectProvider<CredentialSource> store,
                                        ObjectProvider<VaultDbCredentialsStatus> status) {
         this.store = store;
         this.status = status;
@@ -41,7 +41,7 @@ class VaultCredentialHikariPostProcessor implements BeanPostProcessor {
                     hikari.getDataSourceProperties(), store::getObject, status.getObject()));
             hikari.setUsername(null);
             hikari.setPassword(null);
-            log.info("DataSource '{}' opens connections with Vault static-role credentials", beanName);
+            log.info("DataSource '{}' opens connections with dynamic Vault credentials", beanName);
         }
         return bean;
     }

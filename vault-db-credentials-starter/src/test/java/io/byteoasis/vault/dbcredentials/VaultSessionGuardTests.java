@@ -2,6 +2,8 @@ package io.byteoasis.vault.dbcredentials;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
@@ -22,10 +24,11 @@ class VaultSessionGuardTests {
     private final VaultDbCredentialsStatus status = new VaultDbCredentialsStatus();
     private final MutableClock clock = new MutableClock();
     private final VaultToken token = VaultToken.of("test-token");
+    private final AtomicInteger newLogins = new AtomicInteger();
 
     private VaultSessionGuard guard(boolean retainOnIoError) {
         return new VaultSessionGuard(new StaticListableBeanFactory().getBeanProvider(SessionManager.class), status,
-                retainOnIoError, clock);
+                retainOnIoError, clock, List.of(newLogins::incrementAndGet));
     }
 
     @Test
@@ -59,6 +62,7 @@ class VaultSessionGuardTests {
         guard.onEvent(new AfterLoginEvent(token));
         guard.onEvent(new AfterLoginTokenRenewedEvent(token));
         assertThat(status.tokenLogins()).isEqualTo(1);
+        assertThat(newLogins).hasValue(1);
         assertThat(status.tokenRenewals()).isEqualTo(1);
         assertThat(status.tokenState()).isEqualTo(VaultDbCredentialsStatus.TokenState.ACTIVE);
 

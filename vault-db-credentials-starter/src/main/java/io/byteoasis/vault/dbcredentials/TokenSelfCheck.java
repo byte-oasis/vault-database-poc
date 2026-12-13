@@ -61,7 +61,7 @@ public class TokenSelfCheck implements SmartInitializingSingleton {
             finish(List.of(warning));
             return;
         }
-        status.recordLogin(clock.instant()); // the login itself happened during config import
+        status.markTokenActive(clock.instant());
         log.info("Vault token: {}", facts.describe(settings));
         settings.notes().forEach(note -> log.info("Vault login: {}", note));
         finish(evaluate(facts, settings));
@@ -82,6 +82,11 @@ public class TokenSelfCheck implements SmartInitializingSingleton {
         if (!settings.lifecycleEnabled()) {
             warnings.add("spring.cloud.vault.session.lifecycle.enabled=false: the token is never renewed and the "
                     + "application stops working when it expires");
+        }
+        if (settings.databaseConfigImport()) {
+            warnings.add("spring.cloud.vault.database.enabled=true: Spring Cloud Vault requests its own database "
+                    + "credentials at startup and cannot replace them at max TTL. Turn it off; this starter issues "
+                    + "and rotates the credentials");
         }
         if (token.neverExpires()) {
             warnings.add("the token never expires (root token or ttl 0): fine for local development only");
@@ -181,7 +186,7 @@ public class TokenSelfCheck implements SmartInitializingSingleton {
 
     /** The Spring Cloud Vault settings the check compares the token with. */
     record Settings(boolean lifecycleEnabled, Duration refreshBeforeExpiry, Duration expiryThreshold,
-                    String authentication, boolean appRoleSecretIdConfigured) {
+                    String authentication, boolean appRoleSecretIdConfigured, boolean databaseConfigImport) {
 
         static Settings from(Environment env) {
             Binder binder = Binder.get(env);
@@ -193,14 +198,16 @@ public class TokenSelfCheck implements SmartInitializingSingleton {
                     binder.bind(lifecycle + "expiry-threshold", Duration.class).orElse(Duration.ofSeconds(7)),
                     binder.bind("spring.cloud.vault.authentication", String.class).orElse("TOKEN").toUpperCase(),
                     binder.bind("spring.cloud.vault.app-role.secret-id", String.class)
-                            .map(String::isBlank).map(blank -> !blank).orElse(false));
+                            .map(String::isBlank).map(blank -> !blank).orElse(false),
+                    binder.bind("spring.cloud.vault.database.enabled", Boolean.class).orElse(false));
         }
 
         List<String> notes() {
             if ("APPROLE".equals(authentication) && appRoleSecretIdConfigured) {
                 return List.of("AppRole with a configured secret ID: any new login (after a restart, or after "
                         + "the token is dropped) uses that same secret ID, so give it secret_id_num_uses=0 and a "
-                        + "secret_id_ttl longer than the application runs, or use CERT authentication");
+                        + "secret_id_ttl longer than the application runs, or use CERT authentication. Database "
+                        + "leases belong to the token, so every new login also means new database credentials");
             }
             return List.of();
         }

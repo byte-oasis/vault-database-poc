@@ -18,12 +18,15 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * PostgreSQL and a dev-mode Vault, started once per test JVM and shared by the integration tests:
- * a static role that rotates every 20 seconds, and an AppRole that issues periodic tokens.
+ * a dynamic role whose leases last 30 seconds (75 at most), and an AppRole that issues periodic tokens.
  */
 final class LocalInfrastructure {
 
-    static final String ROLE = "app-static";
-    static final String ROTATION_PERIOD = "20s";
+    static final String ROLE = "app-dynamic";
+    static final String DEFAULT_TTL = "30s";
+    static final String MAX_TTL = "75s";
+    /** Same statements, 10-minute leases: for tests that must not see a scheduled rotation. */
+    static final String LONG_ROLE = "app-dynamic-long";
     static final String APPROLE = "demo-app";
     static final String TOKEN_PERIOD = "1h";
 
@@ -69,24 +72,30 @@ final class LocalInfrastructure {
         jdbcUrl = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432) + "/demo";
         try (Connection connection = DriverManager.getConnection(jdbcUrl, "postgres", "postgres");
              Statement statement = connection.createStatement()) {
-            statement.execute("CREATE ROLE app_user LOGIN PASSWORD 'initial'");
-            statement.execute("GRANT CONNECT ON DATABASE demo TO app_user");
+            statement.execute("CREATE ROLE app_rw NOLOGIN");
+            statement.execute("GRANT CONNECT ON DATABASE demo TO app_rw");
+            statement.execute("GRANT USAGE ON SCHEMA public TO app_rw");
         }
 
         vaultAddr = "http://" + vault.getHost() + ":" + vault.getMappedPort(8200);
-        // Database secrets engine with one static role
+        // Database secrets engine with two dynamic roles: each lease is a new member of app_rw
         vaultPost("sys/mounts/database", "{\"type\":\"database\"}");
         vaultPost("database/config/demo-pg", """
-                {"plugin_name":"postgresql-database-plugin","allowed_roles":"%s",
+                {"plugin_name":"postgresql-database-plugin","allowed_roles":"%s,%s",
                  "connection_url":"postgresql://{{username}}:{{password}}@postgres:5432/demo?sslmode=disable",
-                 "username":"postgres","password":"postgres"}""".formatted(ROLE));
-        vaultPost("database/static-roles/" + ROLE, """
-                {"db_name":"demo-pg","username":"app_user","rotation_period":"%s"}""".formatted(ROTATION_PERIOD));
+                 "username":"postgres","password":"postgres"}""".formatted(ROLE, LONG_ROLE));
+        for (String[] role : new String[][] { { ROLE, DEFAULT_TTL, MAX_TTL }, { LONG_ROLE, "10m", "1h" } }) {
+            vaultPost("database/roles/" + role[0], """
+                    {"db_name":"demo-pg","default_ttl":"%s","max_ttl":"%s",
+                     "creation_statements":["CREATE ROLE \\"{{name}}\\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE app_rw;"],
+                     "revocation_statements":["SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '{{name}}';","DROP ROLE IF EXISTS \\"{{name}}\\";"]}"""
+                    .formatted(role[1], role[2]));
+        }
 
         // AppRole issuing periodic service tokens; secret IDs can be used any number of times
         vaultPost("sys/policies/acl/" + APPROLE, """
-                {"policy":"path \\"database/static-creds/%s\\" { capabilities = [\\"read\\"] }\\npath \\"auth/token/lookup-self\\" { capabilities = [\\"read\\"] }\\npath \\"auth/token/renew-self\\" { capabilities = [\\"update\\"] }"}"""
-                .formatted(ROLE));
+                {"policy":"path \\"database/creds/%s\\" { capabilities = [\\"read\\"] }\\npath \\"database/creds/%s\\" { capabilities = [\\"read\\"] }\\npath \\"sys/leases/renew\\" { capabilities = [\\"update\\"] }\\npath \\"sys/leases/revoke\\" { capabilities = [\\"update\\"] }\\npath \\"auth/token/lookup-self\\" { capabilities = [\\"read\\"] }\\npath \\"auth/token/renew-self\\" { capabilities = [\\"update\\"] }"}"""
+                .formatted(ROLE, LONG_ROLE));
         vaultPost("sys/auth/approle", "{\"type\":\"approle\"}");
         vaultPost("auth/approle/role/" + APPROLE, """
                 {"token_policies":"%s","token_period":"%s","token_type":"service",
@@ -99,6 +108,16 @@ final class LocalInfrastructure {
 
     static String jdbcUrl() {
         return jdbcUrl;
+    }
+
+    /** Revokes a lease as an operator would: Vault runs the role's revocation statements at once. */
+    static void revokeLease(String leaseId) throws Exception {
+        vaultCall("POST", "sys/leases/revoke", "{\"lease_id\":\"" + leaseId + "\"}");
+    }
+
+    /** A superuser connection, to look at sessions and roles from the outside. */
+    static Connection admin() throws Exception {
+        return DriverManager.getConnection(jdbcUrl, "postgres", "postgres");
     }
 
     static String roleId() throws Exception {

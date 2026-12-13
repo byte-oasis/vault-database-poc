@@ -26,9 +26,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * End-to-end with AppRole auth and a periodic token: the startup self-check passes (and would stop the
- * app if it didn't), and a token renewal that hits a Vault outage keeps the token instead of dropping it.
+ * app if it didn't), and a token renewal that hits a Vault outage keeps the token instead of dropping it,
+ * so the database credentials (whose leases belong to that token) are kept too.
  */
 @SpringBootTest(properties = {
+        "vault.db-credentials.role=" + LocalInfrastructure.LONG_ROLE,
         "spring.cloud.vault.authentication=APPROLE",
         "spring.cloud.vault.token=",
         // the demo role issues tokens with a 1h period: renew every 10 minutes, re-login below 55 minutes
@@ -81,9 +83,9 @@ class VaultSessionIntegrationTests {
         assertThat(status.selfCheckDone()).isTrue();
         assertThat(status.selfCheckWarnings()).isEmpty();
         assertThat(status.tokenState()).isEqualTo(TokenState.ACTIVE);
-        assertThat(currentUser()).isEqualTo("app_user");
+        assertThat(currentUser()).startsWith("v-");
         assertThat(health.health().getStatus()).isEqualTo(Status.UP);
-        assertThat(meters.find("vault.db.credentials.reads").functionCounter()).isNotNull();
+        assertThat(meters.find("vault.db.credentials.issued").functionCounter()).isNotNull();
     }
 
     @Test
@@ -93,6 +95,7 @@ class VaultSessionIntegrationTests {
         VaultToken before = manager.getSessionToken();
         long loginsBefore = status.tokenLogins();
         long failuresBefore = status.tokenRenewalFailures();
+        long dbIssuesBefore = status.issued();
 
         LocalInfrastructure.pauseVault();
         boolean renewed;
@@ -111,6 +114,8 @@ class VaultSessionIntegrationTests {
         VaultToken after = manager.getSessionToken();
         assertThat(after.getToken()).isEqualTo(before.getToken());
         assertThat(status.tokenLogins()).isEqualTo(loginsBefore);
+        // and so no new database user either: leases belong to the token, which was kept
+        assertThat(status.issued()).isEqualTo(dbIssuesBefore);
 
         // Vault is back: the next renewal succeeds with the same token.
         assertThat(manager.renewToken()).isTrue();
