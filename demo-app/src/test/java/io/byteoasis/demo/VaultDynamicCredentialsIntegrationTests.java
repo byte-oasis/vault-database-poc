@@ -78,7 +78,6 @@ class VaultDynamicCredentialsIntegrationTests {
 
     @Test
     void renewsThenRotatesBeforeMaxTtlAndTheOldUserDisappears() throws Exception {
-        DbCredentials first = credentials.current();
         String oldUser = currentUser();
         long renewalsBefore = status.renewals();
         long rotationsBefore = status.rotations();
@@ -87,7 +86,7 @@ class VaultDynamicCredentialsIntegrationTests {
         assertThat(status.renewals()).as("renewed before rotating").isGreaterThan(renewalsBefore);
         String newUser = currentUser();
         assertThat(newUser).isNotEqualTo(oldUser).isEqualTo(credentials.current().username());
-        assertThat(first.remaining(java.time.Instant.now())).as("old user still valid when replaced").isPositive();
+        assertThat(roleExists(oldUser)).as("old user still exists when replaced").isTrue();
 
         // The pool retires the old user's connections right away ...
         waitUntil(Duration.ofSeconds(15), () -> sessionsOf(oldUser) == 0);

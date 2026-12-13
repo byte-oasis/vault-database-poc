@@ -55,11 +55,14 @@ class DbCredentialManagerTests {
     void rotatesBeforeMaxTtlLeavingTheOldUserTimeToDrain() {
         DbCredentialManager m = manager(TTL);
         DbCredentials first = m.current();
+        DbCredentials beforeRotation = first;
         while (rotatedTo.isEmpty()) {
+            beforeRotation = m.current(); // the record is immutable: each renewal makes a new one
             step(m);
         }
         Instant now = clock.instant();
-        Duration oldUserLeft = first.remaining(now);
+        Duration oldUserLeft = beforeRotation.remaining(now);
+        assertThat(beforeRotation.username()).isEqualTo("v-app-1");
         assertThat(m.current().username()).isEqualTo("v-app-2");
         assertThat(oldUserLeft).isPositive().isLessThanOrEqualTo(Duration.ofMinutes(10));
         assertThat(now).isBefore(first.issuedAt().plus(MAX_TTL));
